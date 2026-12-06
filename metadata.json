@@ -1,0 +1,8 @@
+{
+  "name": "TelcoMeta",
+  "description": "Seguimiento inteligente de metas mensuales y registro diario de ventas de telefonía (SOHO, Prepago, Pospago, Migraciones, Terminales PayJoy y Renovaciones) con sincronización a Google Sheets y modo PWA offline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

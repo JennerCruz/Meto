@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0F172A"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" stroke="#1E293B" stroke-width="4"/>
+  <!-- Signal + Growth Bars -->
+  <rect x="116" y="284" width="56" height="116" rx="14" fill="#38BDF8"/>
+  <rect x="196" y="216" width="56" height="184" rx="14" fill="#0EA5E9"/>
+  <rect x="276" y="148" width="56" height="252" rx="14" fill="#0284C7"/>
+  <!-- Target Arc / Signal Crest -->
+  <path d="M368 124C392 148 408 182 408 220" stroke="#34D399" stroke-width="24" stroke-linecap="round"/>
+  <path d="M356 176C368 188 376 204 376 220" stroke="#34D399" stroke-width="24" stroke-linecap="round"/>
+  <circle cx="376" cy="264" r="20" fill="#34D399"/>
+</svg>
