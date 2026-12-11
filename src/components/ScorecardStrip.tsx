@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
 import {
-  ArrowLeftRight,
-  Building2,
   ChevronRight,
   CreditCard,
   DollarSign,
@@ -23,12 +21,10 @@ const CATEGORY_ICON: Record<
   ProductCategory,
   React.ComponentType<{ className?: string }>
 > = {
-  prepago: CreditCard,
   pospago: DollarSign,
-  terminal: Smartphone,
-  migracion: ArrowLeftRight,
-  soho: Building2,
   renovacion: RefreshCw,
+  prepago: CreditCard,
+  terminal: Smartphone,
 };
 
 interface AnimatedRingProps {
@@ -42,7 +38,7 @@ interface AnimatedRingProps {
 const AnimatedRing: React.FC<AnimatedRingProps> = ({
   percent,
   color,
-  size = 66,
+  size = 64,
   strokeWidth = 6,
   labelClassName = 'text-xs font-bold',
 }) => {
@@ -95,32 +91,25 @@ export const ScorecardStrip: React.FC<ScorecardStripProps> = ({
 }) => {
   const [layoutMode, setLayoutMode] = useState<'grid' | 'gallery'>('grid');
 
-  const pospagoGroup = summary.categories.filter(
-    (c) =>
-      c.category === 'pospago' ||
-      c.category === 'migracion' ||
-      c.category === 'soho' ||
-      c.category === 'renovacion'
-  );
-  const pospagoGoal = pospagoGroup.reduce((a, c) => a + c.goal, 0);
-  const pospagoEff = pospagoGroup.reduce((a, c) => a + c.effective, 0);
-  const pospagoPct = pospagoGoal > 0 ? Math.min(100, (pospagoEff / pospagoGoal) * 100) : 0;
+  const pospagoStat = summary.categories.find((c) => c.category === 'pospago');
+  const renovacionStat = summary.categories.find((c) => c.category === 'renovacion');
+  const prepagoStat = summary.categories.find((c) => c.category === 'prepago');
   const terminalStat = summary.categories.find((c) => c.category === 'terminal');
 
   const rings = [
     {
-      label: 'Global',
-      pct: Math.min(100, summary.overallPercent),
-      color: '#2563EB',
+      label: 'Pospago',
+      pct: Math.min(100, pospagoStat?.percent || 0),
+      color: '#10B981',
       r: 58,
-      valueText: `${summary.totalEffective}/${summary.totalGoal}`,
+      valueText: `${pospagoStat?.effective || 0}/${pospagoStat?.goal || 0}`,
     },
     {
-      label: 'Planes',
-      pct: pospagoPct,
-      color: '#10B981',
+      label: 'Prepago',
+      pct: Math.min(100, prepagoStat?.percent || 0),
+      color: '#2563EB',
       r: 44,
-      valueText: `${pospagoEff}/${pospagoGoal}`,
+      valueText: `${prepagoStat?.effective || 0}/${prepagoStat?.goal || 0}`,
     },
     {
       label: 'Terminales',
@@ -143,7 +132,7 @@ export const ScorecardStrip: React.FC<ScorecardStripProps> = ({
             Metas de {formatMonthLabel(summary.mes)}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Toca un producto para ver su avance, editar su meta mensual o registrar ventas
+            Toca un producto para ver submetas, editar cuotas mensuales o registrar ventas
           </p>
         </div>
 
@@ -188,7 +177,7 @@ export const ScorecardStrip: React.FC<ScorecardStripProps> = ({
               Alcance Global del Mes
             </span>
             <span className="font-mono tabular-nums text-xs font-semibold text-blue-600 dark:text-blue-400">
-              {summary.overallPercent}%
+              {summary.overallPercent}% ({summary.totalEffective}/{summary.totalGoal})
             </span>
           </div>
 
@@ -232,7 +221,7 @@ export const ScorecardStrip: React.FC<ScorecardStripProps> = ({
               </svg>
             </div>
 
-            <div className="flex-1 min-w-0 space-y-2.5">
+            <div className="flex-1 min-w-0 space-y-2">
               {rings.map((ring) => (
                 <div key={ring.label} className="space-y-0.5">
                   <div className="flex items-center justify-between text-xs">
@@ -252,22 +241,30 @@ export const ScorecardStrip: React.FC<ScorecardStripProps> = ({
                   </div>
                 </div>
               ))}
-              <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 flex items-center justify-between">
-                <span>Restantes:</span>
-                <span className="font-semibold text-slate-900 dark:text-white">
-                  {summary.totalRemaining} uds
-                </span>
+              <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span>Renovaciones:</span>
+                  <span className="font-semibold text-orange-600 dark:text-orange-400">
+                    {renovacionStat?.effective || 0}/{renovacionStat?.goal || 0}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Restantes totales:</span>
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {summary.totalRemaining} uds
+                  </span>
+                </div>
               </div>
             </div>
           </div>
         </motion.div>
 
-        {/* 6 Paneles / Galería de Productos */}
+        {/* 4 Paneles Principales: Pospago, Renovación, Prepago, Terminales */}
         <div
           className={
             layoutMode === 'gallery'
               ? 'xl:col-span-8 flex overflow-x-auto snap-x snap-mandatory gap-4 pb-2 -mx-1 px-1'
-              : 'xl:col-span-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
+              : 'xl:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-4'
           }
         >
           {summary.categories.map((cat, index) => {
@@ -293,13 +290,13 @@ export const ScorecardStrip: React.FC<ScorecardStripProps> = ({
                 whileHover={{ y: -2 }}
                 whileTap={{ scale: 0.98 }}
                 onClick={() => onSelectCategory(cat.category)}
-                className={`text-left rounded-[24px] border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-[0_4px_20px_-6px_rgba(15,23,42,0.07)] hover:border-slate-300 dark:hover:border-slate-700 transition-colors p-5 flex flex-col justify-between gap-3.5 cursor-pointer ${
+                className={`text-left rounded-[24px] border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-[0_4px_20px_-6px_rgba(15,23,42,0.07)] hover:border-slate-300 dark:hover:border-slate-700 transition-colors p-5 flex flex-col justify-between gap-3 cursor-pointer ${
                   layoutMode === 'gallery'
-                    ? 'min-w-[265px] sm:min-w-[280px] snap-start shrink-0'
+                    ? 'min-w-[280px] sm:min-w-[300px] snap-start shrink-0'
                     : ''
                 }`}
               >
-                {/* Header: Icon + Product Name + Chevron */}
+                {/* Header */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <div
@@ -307,14 +304,21 @@ export const ScorecardStrip: React.FC<ScorecardStripProps> = ({
                     >
                       <Icon className="w-4 h-4" />
                     </div>
-                    <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                      {cat.shortLabel}
-                    </span>
+                    <div className="min-w-0">
+                      <span className="block text-sm font-semibold text-slate-900 dark:text-white truncate">
+                        {cat.label}
+                      </span>
+                      {cat.category === 'renovacion' && (
+                        <span className="block text-[10px] text-slate-500 dark:text-slate-400">
+                          Meta independiente · No suma a Pospago
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                 </div>
 
-                {/* Middle: Avance / Meta + Sparkline + Ring de Alcance */}
+                {/* Middle: Avance / Meta + Sparkline + Ring */}
                 <div className="flex items-center justify-between gap-3">
                   <div className="space-y-1">
                     <div className="text-[11px] text-slate-400 dark:text-slate-500">
@@ -356,7 +360,22 @@ export const ScorecardStrip: React.FC<ScorecardStripProps> = ({
                   />
                 </div>
 
-                {/* Footer: Explicit Restantes & Alcance */}
+                {/* Sub-goals inline breakdown */}
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px]">
+                  {cat.subGoals.map((sub) => (
+                    <div
+                      key={sub.key}
+                      className="flex items-center justify-between gap-1 text-slate-600 dark:text-slate-300"
+                    >
+                      <span className="truncate">{sub.label}</span>
+                      <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white shrink-0">
+                        {sub.effective}/{sub.goal}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Footer */}
                 <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-xs font-mono tabular-nums flex items-center justify-between gap-2">
                   {cat.remaining === 0 ? (
                     <span className="text-emerald-600 dark:text-emerald-400 font-semibold font-sans">

@@ -13,6 +13,7 @@ import {
   FOLLOW_UP_LABELS,
   formatDN,
   getCreditedCategories,
+  getSaleLabel,
   PRODUCT_META,
   PRODUCT_ORDER,
   TERMINAL_MODALITY_LABELS,
@@ -59,11 +60,12 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
         if (!q) return true;
         return (
           s.cliente.toLowerCase().includes(q) ||
-          s.dn.includes(q) ||
-          s.iccid.includes(q) ||
+          (s.dn || '').includes(q) ||
+          (s.iccid || '').includes(q) ||
           (s.imei || '').includes(q) ||
           (s.planNombre || '').toLowerCase().includes(q) ||
-          (s.modeloEquipo || '').toLowerCase().includes(q)
+          (s.modeloEquipo || '').toLowerCase().includes(q) ||
+          getSaleLabel(s).toLowerCase().includes(q)
         );
       })
       .sort((a, b) => b.fecha.localeCompare(a.fecha));
@@ -91,7 +93,7 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar cliente, DN, ICCID, IMEI o plan..."
-              className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+              className="w-full min-h-[44px] pl-10 pr-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
 
@@ -102,7 +104,7 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
                 setStatusFilter(e.target.value as FollowUpStatus | 'all')
               }
               aria-label="Filtrar por estatus de seguimiento"
-              className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500"
+              className="min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="all">Todos los estatus</option>
               <option value="activado">Activado</option>
@@ -149,7 +151,7 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
             onClick={() => onCategoryChange('all')}
             className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               selectedCategory === 'all'
-                ? 'bg-slate-900 dark:bg-sky-600 text-white'
+                ? 'bg-slate-900 dark:bg-blue-600 text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
@@ -164,11 +166,11 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
                 onClick={() => onCategoryChange(cat)}
                 className={`min-h-[40px] px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
-                    ? 'bg-slate-900 dark:bg-sky-600 text-white'
+                    ? 'bg-slate-900 dark:bg-blue-600 text-white'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                {PRODUCT_META[cat].shortLabel}
+                {PRODUCT_META[cat].label}
               </button>
             );
           })}
@@ -187,7 +189,7 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
           <button
             type="button"
             onClick={onAddSale}
-            className="mt-4 min-h-[44px] px-4 py-2 rounded-xl bg-sky-600 text-white text-sm font-medium hover:bg-sky-700 inline-flex items-center gap-2 cursor-pointer"
+            className="mt-4 min-h-[44px] px-4 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 inline-flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Registrar Venta
@@ -202,16 +204,15 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
                 <tr className="border-b border-slate-100 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
                   <th className="py-3 px-5">Fecha</th>
                   <th className="py-3 px-4">Cliente</th>
-                  <th className="py-3 px-4">Producto / Regla</th>
+                  <th className="py-3 px-4">Producto / Submeta</th>
                   <th className="py-3 px-4">DN · ICCID</th>
-                  <th className="py-3 px-4">Plan / Terminal IMEI</th>
-                  <th className="py-3 px-4">Seguimiento</th>
+                  <th className="py-3 px-4">Plan / Ciclo / Terminal</th>
+                  <th className="py-3 px-4">Trámite</th>
                   <th className="py-3 px-5 text-right">Acciones</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
                 {filteredSales.map((sale) => {
-                  const credited = getCreditedCategories(sale);
                   const isConfirmingDelete = confirmDeleteId === sale.id;
 
                   return (
@@ -234,20 +235,21 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="font-medium text-slate-800 dark:text-slate-200 text-xs">
-                          {credited.map((c) => PRODUCT_META[c].shortLabel).join(' + ')}
+                          {getSaleLabel(sale)}
+                          {sale.incluyeTerminalCombo ? ' + Terminal' : ''}
                         </div>
                         {sale.modalidadTerminal && (
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {TERMINAL_MODALITY_LABELS[sale.modalidadTerminal]}
+                            Equipo: {TERMINAL_MODALITY_LABELS[sale.modalidadTerminal]}
                           </div>
                         )}
                       </td>
                       <td className="py-3.5 px-4 font-mono tabular-nums text-xs">
                         <div className="text-slate-900 dark:text-white">
-                          {formatDN(sale.dn)}
+                          {sale.dn ? formatDN(sale.dn) : '—'}
                         </div>
                         <div className="text-slate-400 dark:text-slate-500">
-                          {sale.iccid}
+                          {sale.iccid || 'Sin ICCID'}
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-xs">
@@ -257,13 +259,18 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
                             {sale.rentaMensual ? ` · $${sale.rentaMensual}` : ''}
                           </div>
                         )}
-                        {sale.imei && (
-                          <div className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                            IMEI {sale.imei}
-                            {sale.modeloEquipo ? ` · ${sale.modeloEquipo}` : ''}
+                        {sale.ciclo && sale.diaLimitePago && (
+                          <div className="font-mono tabular-nums text-[11px] text-blue-600 dark:text-blue-400">
+                            Ciclo {sale.ciclo} · Lím. Día {String(sale.diaLimitePago).padStart(2, '0')}
                           </div>
                         )}
-                        {!sale.planNombre && !sale.imei && (
+                        {(sale.imei || sale.modeloEquipo) && (
+                          <div className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            {sale.modeloEquipo || 'Equipo'}
+                            {sale.imei ? ` · IMEI ${sale.imei}` : ''}
+                          </div>
+                        )}
+                        {!sale.planNombre && !sale.imei && !sale.modeloEquipo && (
                           <span className="text-slate-400">—</span>
                         )}
                       </td>
@@ -278,7 +285,7 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
                             sale.seguimiento === 'activado'
                               ? 'text-emerald-600 dark:text-emerald-400'
                               : sale.seguimiento === 'aprobado'
-                                ? 'text-sky-600 dark:text-sky-400'
+                                ? 'text-blue-600 dark:text-blue-400'
                                 : sale.seguimiento === 'en_validacion'
                                   ? 'text-amber-600 dark:text-amber-400'
                                   : 'text-rose-600 dark:text-rose-400'
@@ -316,7 +323,7 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
                             <button
                               type="button"
                               onClick={() => onEditSale(sale)}
-                              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-sky-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                               aria-label="Editar venta"
                             >
                               <Edit3 className="w-4 h-4" />
@@ -342,7 +349,6 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
           {/* Mobile Tap List */}
           <div className="lg:hidden divide-y divide-slate-100 dark:divide-slate-800">
             {filteredSales.map((sale) => {
-              const credited = getCreditedCategories(sale);
               const isConfirmingDelete = confirmDeleteId === sale.id;
 
               return (
@@ -354,7 +360,8 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
                       </div>
                       <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5">
                         <span className="font-medium text-slate-700 dark:text-slate-200">
-                          {credited.map((c) => PRODUCT_META[c].shortLabel).join(' + ')}
+                          {getSaleLabel(sale)}
+                          {sale.incluyeTerminalCombo ? ' + Terminal' : ''}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono tabular-nums">{sale.fecha}</span>
@@ -377,7 +384,7 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
                         sale.seguimiento === 'activado'
                           ? 'text-emerald-600 dark:text-emerald-400'
                           : sale.seguimiento === 'aprobado'
-                            ? 'text-sky-600 dark:text-sky-400'
+                            ? 'text-blue-600 dark:text-blue-400'
                             : sale.seguimiento === 'en_validacion'
                               ? 'text-amber-600 dark:text-amber-400'
                               : 'text-rose-600 dark:text-rose-400'
@@ -395,12 +402,18 @@ export const DailySalesTable: React.FC<DailySalesTableProps> = ({
 
                   <div className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 space-y-0.5">
                     <div>
-                      DN {formatDN(sale.dn)} · ICCID {sale.iccid}
+                      DN {sale.dn ? formatDN(sale.dn) : '—'}
+                      {sale.iccid ? ` · ICCID ${sale.iccid}` : ''}
                     </div>
-                    {sale.imei && (
+                    {sale.ciclo && sale.diaLimitePago && (
+                      <div className="text-blue-600 dark:text-blue-400">
+                        Ciclo {sale.ciclo} · Lím. Día {String(sale.diaLimitePago).padStart(2, '0')}
+                      </div>
+                    )}
+                    {(sale.imei || sale.modeloEquipo) && (
                       <div>
-                        IMEI {sale.imei}
-                        {sale.modeloEquipo ? ` · ${sale.modeloEquipo}` : ''}
+                        {sale.modeloEquipo || 'Equipo'}
+                        {sale.imei ? ` · IMEI ${sale.imei}` : ''}
                       </div>
                     )}
                     {sale.planNombre && (

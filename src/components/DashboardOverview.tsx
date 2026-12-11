@@ -62,7 +62,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               Aún no hay ventas registradas en este mes
             </h3>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              Registra tu primera venta con DN e ICCID para calcular tu avance, alcance (%) y restantes por producto, o carga un mes demo para explorar.
+              Registra tu primera venta (el ICCID es opcional) para calcular tu avance, submetas, ciclos de pago y restantes, o carga un mes demo para explorar.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">

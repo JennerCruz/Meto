@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Copy, X } from 'lucide-react';
-import { MonthlyGoals, MonthlySummary, ProductCategory } from '../types/sales';
-import { formatMonthLabel, PRODUCT_META, PRODUCT_ORDER } from '../utils/salesLogic';
+import { MonthlyGoals, MonthlySummary } from '../types/sales';
+import { formatMonthLabel, normalizeGoals } from '../utils/salesLogic';
 
 interface GoalsConfigModalProps {
   isOpen: boolean;
@@ -20,34 +20,118 @@ export const GoalsConfigModal: React.FC<GoalsConfigModalProps> = ({
   onClose,
   onSave,
 }) => {
-  const [form, setForm] = useState<MonthlyGoals>(goals);
+  const [form, setForm] = useState<MonthlyGoals>(() => normalizeGoals(goals));
 
   useEffect(() => {
-    setForm(goals);
+    setForm(normalizeGoals(goals));
   }, [goals, isOpen]);
 
   if (!isOpen) return null;
 
-  const totalGoal = PRODUCT_ORDER.reduce((acc, k) => acc + (Number(form[k]) || 0), 0);
-  const payjoySum = (Number(form.payjoyPre) || 0) + (Number(form.payjoyPos) || 0);
+  const pospagoSum =
+    (form.pospagoAltas || 0) +
+    (form.pospagoPortabilidades || 0) +
+    (form.pospagoMigraciones || 0) +
+    (form.pospagoAdiciones || 0);
+  const prepagoSum = (form.prepagoPortabilidades || 0) + (form.prepagoAltas || 0);
+  const terminalSum =
+    (form.terminalContado || 0) +
+    (form.terminalPayjoy || 0) +
+    (form.terminalRenovacion || 0);
+  const totalGoal = pospagoSum + (form.renovacion || 0) + prepagoSum + terminalSum;
 
-  const handleNumberChange = (key: keyof MonthlyGoals, value: string) => {
+  const handleSubChange = (
+    group: 'pospago' | 'prepago' | 'terminal' | 'renovacion',
+    key: keyof MonthlyGoals,
+    value: string
+  ) => {
     const n = Math.max(0, Math.min(9999, parseInt(value || '0', 10) || 0));
-    setForm((prev) => ({ ...prev, [key]: n }));
+    setForm((prev) => {
+      const next = { ...prev, [key]: n };
+      if (group === 'pospago') {
+        next.pospago =
+          (next.pospagoAltas || 0) +
+          (next.pospagoPortabilidades || 0) +
+          (next.pospagoMigraciones || 0) +
+          (next.pospagoAdiciones || 0);
+      } else if (group === 'prepago') {
+        next.prepago = (next.prepagoPortabilidades || 0) + (next.prepagoAltas || 0);
+      } else if (group === 'terminal') {
+        next.terminal =
+          (next.terminalContado || 0) +
+          (next.terminalPayjoy || 0) +
+          (next.terminalRenovacion || 0);
+      }
+      return next;
+    });
   };
 
   const handleCopyPrevious = () => {
     if (!previousMonthGoals) return;
-    setForm({
-      ...previousMonthGoals,
-      mes: form.mes,
-    });
+    setForm(
+      normalizeGoals({
+        ...previousMonthGoals,
+        mes: form.mes,
+      })
+    );
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onSave(form);
+    onSave({
+      ...form,
+      pospago: pospagoSum,
+      prepago: prepagoSum,
+      terminal: terminalSum,
+    });
     onClose();
+  };
+
+  const getSubEff = (catKey: 'pospago' | 'renovacion' | 'prepago' | 'terminal', subKey: string) => {
+    const cat = summary.categories.find((c) => c.category === catKey);
+    return cat?.subGoals.find((s) => s.key === subKey)?.effective || 0;
+  };
+
+  const renderRow = (
+    label: string,
+    group: 'pospago' | 'prepago' | 'terminal' | 'renovacion',
+    field: keyof MonthlyGoals,
+    effective: number
+  ) => {
+    const goalVal = Number(form[field]) || 0;
+    const pct = goalVal > 0 ? Math.round((effective / goalVal) * 100) : effective > 0 ? 100 : 0;
+    const rest = Math.max(0, goalVal - effective);
+
+    return (
+      <div
+        key={String(field)}
+        className="grid grid-cols-12 gap-2 items-center rounded-xl bg-[#F4F7FB] dark:bg-slate-800/50 px-3 py-2"
+      >
+        <span className="col-span-5 text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+          {label}
+        </span>
+        <div className="col-span-3">
+          <input
+            type="number"
+            min={0}
+            max={9999}
+            value={goalVal}
+            onChange={(e) => handleSubChange(group, field, e.target.value)}
+            aria-label={`Meta de ${label}`}
+            className="w-full min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+        <div className="col-span-2 text-right font-mono tabular-nums text-xs font-semibold text-slate-700 dark:text-slate-200">
+          {effective}
+        </div>
+        <div className="col-span-2 text-right font-mono tabular-nums text-[11px]">
+          <div className="font-semibold text-slate-900 dark:text-white">{pct}%</div>
+          <div className="text-slate-500 dark:text-slate-400">
+            {rest === 0 ? 'Lista' : `-${rest}`}
+          </div>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -61,7 +145,7 @@ export const GoalsConfigModal: React.FC<GoalsConfigModalProps> = ({
               Metas de {formatMonthLabel(form.mes)}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              Meta global: {totalGoal} uds · Avance actual: {summary.totalEffective} uds
+              Total metas: {totalGoal} uds · Avance efectivo: {summary.totalEffective} uds
             </p>
           </div>
           <button
@@ -91,109 +175,62 @@ export const GoalsConfigModal: React.FC<GoalsConfigModalProps> = ({
             </div>
           )}
 
-          {/* Live per-product table: Meta | Avance | Alcance | Restantes */}
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-12 gap-2 px-1 text-[11px] font-semibold text-slate-400 dark:text-slate-500 uppercase">
-              <span className="col-span-4">Producto</span>
-              <span className="col-span-3">Meta Mes</span>
-              <span className="col-span-2 text-right">Avance</span>
-              <span className="col-span-3 text-right">Alcance / Rest.</span>
+          {/* 1. Pospago */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                1. Pospago (suman a meta general)
+              </span>
+              <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                Meta Pospago: {pospagoSum} uds
+              </span>
             </div>
-
-            {PRODUCT_ORDER.map((cat: ProductCategory) => {
-              const catStat = summary.categories.find((c) => c.category === cat);
-              const effective = catStat?.effective || 0;
-              const goalVal = Number(form[cat]) || 0;
-              const alcance =
-                goalVal > 0 ? Math.round((effective / goalVal) * 1000) / 10 : effective > 0 ? 100 : 0;
-              const restantes = Math.max(0, goalVal - effective);
-
-              return (
-                <div
-                  key={cat}
-                  className="grid grid-cols-12 gap-2 items-center rounded-xl bg-[#F4F7FB] dark:bg-slate-800/50 px-3 py-2"
-                >
-                  <div className="col-span-4 flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-sm shrink-0"
-                      style={{ backgroundColor: PRODUCT_META[cat].color }}
-                    />
-                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
-                      {PRODUCT_META[cat].shortLabel}
-                    </span>
-                  </div>
-
-                  <div className="col-span-3">
-                    <input
-                      type="number"
-                      min={0}
-                      max={9999}
-                      value={form[cat]}
-                      onChange={(e) => handleNumberChange(cat, e.target.value)}
-                      aria-label={`Meta de ${PRODUCT_META[cat].label}`}
-                      className="w-full min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  <div className="col-span-2 text-right font-mono tabular-nums text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    {effective}
-                  </div>
-
-                  <div className="col-span-3 text-right font-mono tabular-nums text-xs">
-                    <div className="font-semibold text-slate-900 dark:text-white">
-                      {alcance}%
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {restantes === 0 ? 'Cumplida' : `Rest. ${restantes}`}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+            {renderRow('1.1 Altas (líneas nuevas)', 'pospago', 'pospagoAltas', getSubEff('pospago', 'altas'))}
+            {renderRow('1.2 Portabilidades', 'pospago', 'pospagoPortabilidades', getSubEff('pospago', 'portabilidades'))}
+            {renderRow('1.3 Migraciones (TLMK)', 'pospago', 'pospagoMigraciones', getSubEff('pospago', 'migraciones'))}
+            {renderRow('1.4 Adiciones (misma cuenta)', 'pospago', 'pospagoAdiciones', getSubEff('pospago', 'adiciones'))}
           </div>
 
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Sub-metas Terminales PayJoy
+          {/* 1.5 Renovaciones */}
+          <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-bold text-orange-600 dark:text-orange-400">
+                1.5 Renovaciones (no suma a Pospago general)
               </span>
-              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                PayJoy: {payjoySum} / {form.terminal} Terminales
+              <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                {form.renovacion} uds
               </span>
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <label className="block">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  PayJoy Pre
-                </span>
-                <input
-                  type="number"
-                  min={0}
-                  max={9999}
-                  value={form.payjoyPre}
-                  onChange={(e) => handleNumberChange('payjoyPre', e.target.value)}
-                  className="mt-1.5 w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </label>
-              <label className="block">
-                <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                  PayJoy POS
-                </span>
-                <input
-                  type="number"
-                  min={0}
-                  max={9999}
-                  value={form.payjoyPos}
-                  onChange={(e) => handleNumberChange('payjoyPos', e.target.value)}
-                  className="mt-1.5 w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </label>
+            {renderRow('Renovaciones con equipo', 'renovacion', 'renovacion', getSubEff('renovacion', 'renovaciones'))}
+          </div>
+
+          {/* 2. Prepago */}
+          <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                2. Prepago (Recargas)
+              </span>
+              <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                Meta Prepago: {prepagoSum} uds
+              </span>
             </div>
-            {payjoySum > form.terminal && (
-              <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-                Nota: PayJoy Pre + PayJoy POS ({payjoySum}) supera la meta de Terminales ({form.terminal}).
-              </p>
-            )}
+            {renderRow('2.1 Portabilidades Prepago', 'prepago', 'prepagoPortabilidades', getSubEff('prepago', 'portabilidades'))}
+            {renderRow('2.2 Altas Prepago', 'prepago', 'prepagoAltas', getSubEff('prepago', 'altas'))}
+          </div>
+
+          {/* 3. Terminales */}
+          <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-bold text-violet-600 dark:text-violet-400">
+                3. Terminales
+              </span>
+              <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                Meta Terminales: {terminalSum} uds
+              </span>
+            </div>
+            {renderRow('3.1 Contado', 'terminal', 'terminalContado', getSubEff('terminal', 'contado'))}
+            {renderRow('3.2 PayJoy', 'terminal', 'terminalPayjoy', getSubEff('terminal', 'payjoy'))}
+            {renderRow('3.3 Renovaciones (Equipo)', 'terminal', 'terminalRenovacion', getSubEff('terminal', 'renovacion'))}
           </div>
 
           <div className="pt-2 flex items-center justify-end gap-3">

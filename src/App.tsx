@@ -79,6 +79,8 @@ export default function App() {
     setLinkedSheet,
     advisorProfile,
     setAdvisorProfile,
+    whatsAppConfig,
+    setWhatsAppConfig,
   } = useTelcoStorage();
 
   const currentGoals = useMemo(
@@ -142,7 +144,7 @@ export default function App() {
   }[] = [
     { id: 'resumen', label: 'Resumen', shortLabel: 'Resumen', Icon: BarChart3 },
     { id: 'registro', label: 'Registro Diario', shortLabel: 'Registro', Icon: ClipboardList },
-    { id: 'seguimiento', label: 'Seguimiento', shortLabel: 'Trámites', Icon: ListChecks },
+    { id: 'seguimiento', label: 'Seguimiento', shortLabel: 'Seguimiento', Icon: ListChecks },
     { id: 'sheets', label: 'Google Sheets', shortLabel: 'Sheets', Icon: FileSpreadsheet },
   ];
 
@@ -277,8 +279,12 @@ export default function App() {
 
         {activeTab === 'seguimiento' && (
           <FollowUpView
-            sales={monthSales}
+            monthSales={monthSales}
+            allSales={sales}
+            whatsAppConfig={whatsAppConfig}
+            onSaveWhatsAppConfig={setWhatsAppConfig}
             onUpdateStatus={handleUpdateStatus}
+            onUpdateSale={addOrUpdateSale}
             onEditSale={handleEditSale}
           />
         )}

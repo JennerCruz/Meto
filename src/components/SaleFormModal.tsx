@@ -1,22 +1,29 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Info, X } from 'lucide-react';
+import { CalendarClock, Check, Info, X } from 'lucide-react';
 import {
-  ComboPlanTarget,
   FollowUpStatus,
+  PaymentStatus,
+  PospagoSubtype,
+  PrepagoSubtype,
   ProductCategory,
   SaleRecord,
   TerminalModality,
 } from '../types/sales';
 import {
+  BILLING_CYCLE_TABLE,
   cleanDigits,
+  computeCycleFromDate,
   FOLLOW_UP_LABELS,
   getCreditedCategories,
   getTodayDateKey,
   PLAN_CATALOG,
+  POSPAGO_SUBTYPE_DESCRIPTIONS,
+  POSPAGO_SUBTYPE_LABELS,
+  PREPAGO_SUBTYPE_LABELS,
   PRODUCT_META,
-  PRODUCT_ORDER,
   requiresPlanAndFollowUp,
   requiresTerminalFields,
+  resolveSaleClassification,
   TERMINAL_MODALITY_LABELS,
   validateDN,
   validateICCID,
@@ -32,6 +39,8 @@ interface SaleFormModalProps {
   onSave: (sale: SaleRecord) => void;
 }
 
+type MainProductTab = 'pospago' | 'prepago' | 'terminal';
+
 export const SaleFormModal: React.FC<SaleFormModalProps> = ({
   isOpen,
   initialSale,
@@ -45,22 +54,25 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
     return today.startsWith(activeMonth) ? today : `${activeMonth}-01`;
   }, [activeMonth]);
 
-  const [producto, setProducto] = useState<ProductCategory>('pospago');
+  const [mainProduct, setMainProduct] = useState<MainProductTab>('pospago');
+  const [subtipoPospago, setSubtipoPospago] = useState<PospagoSubtype>('altas');
+  const [subtipoPrepago, setSubtipoPrepago] = useState<PrepagoSubtype>('altas');
   const [fecha, setFecha] = useState(defaultDate);
+  const [fechaActivacion, setFechaActivacion] = useState(defaultDate);
   const [cliente, setCliente] = useState('');
   const [dn, setDn] = useState('');
+  const [whatsappContacto, setWhatsappContacto] = useState('');
   const [iccid, setIccid] = useState('');
   const [imei, setImei] = useState('');
-  const [modalidadTerminal, setModalidadTerminal] =
-    useState<TerminalModality>('payjoy_pos');
+  const [modalidadTerminal, setModalidadTerminal] = useState<'contado' | 'payjoy' | 'renovacion'>('contado');
   const [modeloEquipo, setModeloEquipo] = useState('');
-  const [planNombre, setPlanNombre] = useState(PLAN_CATALOG[1].nombre);
-  const [rentaMensual, setRentaMensual] = useState<string>(String(PLAN_CATALOG[1].renta));
+  const [planNombre, setPlanNombre] = useState(PLAN_CATALOG[0].nombre);
+  const [rentaMensual, setRentaMensual] = useState<string>(String(PLAN_CATALOG[0].renta));
   const [seguimiento, setSeguimiento] = useState<FollowUpStatus>('activado');
+  const [estatusPago, setEstatusPago] = useState<PaymentStatus>('al_corriente');
   const [incluyeTerminalCombo, setIncluyeTerminalCombo] = useState(false);
-  const [incluyeChipPrepago, setIncluyeChipPrepago] = useState(false);
-  const [comboPlanProducto, setComboPlanProducto] =
-    useState<ComboPlanTarget>('ninguno');
+  const [manualCiclo, setManualCiclo] = useState<number | ''>('');
+  const [manualDiaLimite, setManualDiaLimite] = useState<number | ''>('');
   const [notas, setNotas] = useState('');
   const [submitted, setSubmitted] = useState(false);
 
@@ -68,100 +80,148 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
     if (!isOpen) return;
     setSubmitted(false);
     if (initialSale) {
-      setProducto(initialSale.producto);
+      const resolved = resolveSaleClassification(initialSale);
+      if (resolved.primaryCategory === 'prepago') {
+        setMainProduct('prepago');
+        setSubtipoPrepago(resolved.prepagoSubtype || 'altas');
+      } else if (resolved.primaryCategory === 'terminal') {
+        setMainProduct('terminal');
+      } else {
+        setMainProduct('pospago');
+        setSubtipoPospago(resolved.pospagoSubtype || 'altas');
+      }
       setFecha(initialSale.fecha);
+      setFechaActivacion(initialSale.fechaActivacion || initialSale.fecha);
       setCliente(initialSale.cliente);
-      setDn(initialSale.dn);
-      setIccid(initialSale.iccid);
+      setDn(initialSale.dn || '');
+      setWhatsappContacto(initialSale.whatsappContacto || '');
+      setIccid(initialSale.iccid || '');
       setImei(initialSale.imei || '');
-      setModalidadTerminal(initialSale.modalidadTerminal || 'payjoy_pos');
+      setModalidadTerminal(resolved.terminalModality || 'contado');
       setModeloEquipo(initialSale.modeloEquipo || '');
-      setPlanNombre(initialSale.planNombre || PLAN_CATALOG[1].nombre);
+      setPlanNombre(initialSale.planNombre || PLAN_CATALOG[0].nombre);
       setRentaMensual(
         initialSale.rentaMensual !== undefined ? String(initialSale.rentaMensual) : ''
       );
       setSeguimiento(initialSale.seguimiento);
-      setIncluyeTerminalCombo(!!initialSale.incluyeTerminalCombo);
-      setIncluyeChipPrepago(!!initialSale.incluyeChipPrepago);
-      setComboPlanProducto(initialSale.comboPlanProducto || 'ninguno');
+      setEstatusPago(initialSale.estatusPago || 'al_corriente');
+      setIncluyeTerminalCombo(Boolean(initialSale.incluyeTerminalCombo));
+      setManualCiclo(initialSale.ciclo ?? '');
+      setManualDiaLimite(initialSale.diaLimitePago ?? '');
       setNotas(initialSale.notas || '');
     } else {
-      const nextProd = presetCategory || 'pospago';
-      setProducto(nextProd);
+      if (presetCategory === 'prepago') {
+        setMainProduct('prepago');
+        setSubtipoPrepago('altas');
+        setSeguimiento('activado');
+      } else if (presetCategory === 'terminal') {
+        setMainProduct('terminal');
+        setModalidadTerminal('payjoy');
+        setSeguimiento('activado');
+      } else if (presetCategory === 'renovacion') {
+        setMainProduct('pospago');
+        setSubtipoPospago('renovaciones');
+        setModalidadTerminal('renovacion');
+        setIncluyeTerminalCombo(true);
+        setSeguimiento('activado');
+      } else {
+        setMainProduct('pospago');
+        setSubtipoPospago('altas');
+        setSeguimiento('activado');
+      }
       setFecha(defaultDate);
+      setFechaActivacion(defaultDate);
       setCliente('');
       setDn('');
+      setWhatsappContacto('');
       setIccid('');
       setImei('');
-      setModalidadTerminal(nextProd === 'terminal' ? 'payjoy_pre' : 'payjoy_pos');
+      if (presetCategory !== 'terminal' && presetCategory !== 'renovacion') {
+        setModalidadTerminal('contado');
+        setIncluyeTerminalCombo(false);
+      }
       setModeloEquipo('');
-      setPlanNombre(
-        nextProd === 'soho' ? PLAN_CATALOG[4].nombre : PLAN_CATALOG[1].nombre
-      );
-      setRentaMensual(
-        nextProd === 'soho' ? String(PLAN_CATALOG[4].renta) : String(PLAN_CATALOG[1].renta)
-      );
-      setSeguimiento(
-        nextProd === 'prepago' ? 'activado' : 'en_validacion'
-      );
-      setIncluyeTerminalCombo(false);
-      setIncluyeChipPrepago(false);
-      setComboPlanProducto('ninguno');
+      setPlanNombre(PLAN_CATALOG[0].nombre);
+      setRentaMensual(String(PLAN_CATALOG[0].renta));
+      setEstatusPago('al_corriente');
+      setManualCiclo('');
+      setManualDiaLimite('');
       setNotas('');
     }
   }, [isOpen, initialSale, presetCategory, defaultDate]);
 
+  const effectiveProducto: ProductCategory =
+    mainProduct === 'pospago'
+      ? subtipoPospago === 'renovaciones'
+        ? 'renovacion'
+        : 'pospago'
+      : mainProduct;
+
+  const autoCycle = useMemo(
+    () => computeCycleFromDate(fechaActivacion || fecha),
+    [fechaActivacion, fecha]
+  );
+
+  const activeCiclo = manualCiclo !== '' ? Number(manualCiclo) : autoCycle.ciclo;
+  const activeDiaLimite =
+    manualDiaLimite !== '' ? Number(manualDiaLimite) : autoCycle.diaLimitePago;
+
   if (!isOpen) return null;
+
+  const showPlanSection = mainProduct === 'pospago';
+  const showTerminalSection = mainProduct === 'terminal' || incluyeTerminalCombo;
 
   const draftSale: SaleRecord = {
     id: initialSale?.id || 'draft',
     fecha,
+    fechaActivacion: showPlanSection ? fechaActivacion || fecha : undefined,
     mes: fecha.slice(0, 7),
-    producto,
+    producto: effectiveProducto,
+    subtipoPospago: mainProduct === 'pospago' ? subtipoPospago : undefined,
+    subtipoPrepago: mainProduct === 'prepago' ? subtipoPrepago : undefined,
     dn: cleanDigits(dn),
-    iccid: cleanDigits(iccid),
+    whatsappContacto: cleanDigits(whatsappContacto) || undefined,
+    iccid: cleanDigits(iccid) || undefined,
     cliente: cliente.trim(),
     imei: cleanDigits(imei) || undefined,
-    modalidadTerminal: requiresTerminalFields({ producto, incluyeTerminalCombo })
-      ? modalidadTerminal
+    modalidadTerminal: requiresTerminalFields({
+      producto: effectiveProducto,
+      incluyeTerminalCombo: mainProduct !== 'terminal' ? incluyeTerminalCombo : false,
+    })
+      ? (modalidadTerminal as TerminalModality)
       : undefined,
     modeloEquipo: modeloEquipo.trim() || undefined,
-    planNombre: requiresPlanAndFollowUp({ producto, modalidadTerminal })
+    planNombre: requiresPlanAndFollowUp({ producto: effectiveProducto })
       ? planNombre.trim() || undefined
       : undefined,
-    rentaMensual: requiresPlanAndFollowUp({ producto, modalidadTerminal })
-      ? Number(rentaMensual) || undefined
+    rentaMensual: requiresPlanAndFollowUp({ producto: effectiveProducto })
+      ? Number(rentaMensual) || 0
       : undefined,
+    ciclo: showPlanSection ? activeCiclo : undefined,
+    diaLimitePago: showPlanSection ? activeDiaLimite : undefined,
+    estatusPago: showPlanSection ? estatusPago : undefined,
+    saldoPendiente: initialSale?.saldoPendiente,
+    ultimoRecordatorio: initialSale?.ultimoRecordatorio,
     seguimiento:
-      producto === 'prepago'
+      mainProduct === 'prepago'
         ? seguimiento === 'rechazado'
           ? 'rechazado'
           : 'activado'
         : seguimiento,
-    incluyeTerminalCombo:
-      producto !== 'terminal' && producto !== 'prepago'
-        ? incluyeTerminalCombo
-        : false,
-    incluyeChipPrepago:
-      producto === 'terminal' && modalidadTerminal === 'payjoy_pre'
-        ? incluyeChipPrepago
-        : false,
-    comboPlanProducto:
-      producto === 'terminal' && modalidadTerminal === 'payjoy_pos'
-        ? comboPlanProducto
-        : 'ninguno',
+    incluyeTerminalCombo: mainProduct !== 'terminal' ? incluyeTerminalCombo : false,
     notas: notas.trim() || undefined,
     createdAt: initialSale?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
 
-  const showPlanSection = requiresPlanAndFollowUp(draftSale);
-  const showTerminalSection = requiresTerminalFields(draftSale);
-
-  const dnCheck = validateDN(dn);
+  // DN is required for line products (Pospago / Prepago); optional for standalone Terminal
+  const dnCheck = validateDN(dn, mainProduct !== 'terminal');
+  const waCheck = whatsappContacto.trim() ? validateDN(whatsappContacto, false) : { valid: true };
+  // ICCID is NOT mandatory
   const iccidCheck = validateICCID(iccid);
+  // IMEI is optional unless entered (if entered, validates 15 digits)
   const imeiCheck = showTerminalSection
-    ? validateIMEI(imei)
+    ? validateIMEI(imei, false)
     : { valid: true, luhnOk: true };
 
   const creditedCategories = getCreditedCategories(draftSale);
@@ -170,26 +230,37 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
     cliente.trim().length >= 2 &&
     fecha.length === 10 &&
     dnCheck.valid &&
+    waCheck.valid &&
     iccidCheck.valid &&
     (!showTerminalSection || imeiCheck.valid);
 
-  const handleProductSelect = (next: ProductCategory) => {
-    setProducto(next);
+  const handleMainProductSelect = (next: MainProductTab) => {
+    setMainProduct(next);
     if (next === 'prepago') {
       setSeguimiento('activado');
-      setIncluyeTerminalCombo(false);
-    } else if (next === 'soho' && !initialSale) {
-      setPlanNombre(PLAN_CATALOG[4].nombre);
-      setRentaMensual(String(PLAN_CATALOG[4].renta));
     } else if (next === 'terminal') {
       setIncluyeTerminalCombo(false);
     }
   };
 
-  const handlePlanPresetChange = (selectedName: string) => {
-    setPlanNombre(selectedName);
-    const match = PLAN_CATALOG.find((p) => p.nombre === selectedName);
-    if (match) setRentaMensual(String(match.renta));
+  const handleSubtipoPospagoSelect = (sub: PospagoSubtype) => {
+    setSubtipoPospago(sub);
+    if (sub === 'renovaciones') {
+      setModalidadTerminal('renovacion');
+    }
+  };
+
+  const handlePlanSelect = (nombre: string, renta: number) => {
+    setPlanNombre(nombre);
+    setRentaMensual(renta > 0 ? String(renta) : '');
+  };
+
+  const handleCycleRuleSelect = (cicloNum: number) => {
+    const match = BILLING_CYCLE_TABLE.find((r) => r.ciclo === cicloNum);
+    if (match) {
+      setManualCiclo(match.ciclo);
+      setManualDiaLimite(match.diaLimitePago);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -217,7 +288,7 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
               {initialSale ? 'Editar Registro de Venta' : 'Registrar Venta Diaria'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Captura producto, DN, ICCID y reglas automáticas de metas
+              Pospago, Prepago o Terminal · El ICCID ya es opcional y cualquier venta puede llevar terminal
             </p>
           </div>
           <button
@@ -231,36 +302,117 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-5">
-          {/* Product Selector */}
+          {/* 1. Producto Principal */}
           <div>
             <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
               Producto Principal
             </span>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-              {PRODUCT_ORDER.map((cat) => {
-                const active = producto === cat;
-                const meta = PRODUCT_META[cat];
+            <div className="grid grid-cols-3 gap-2.5">
+              {(
+                [
+                  { id: 'pospago', label: 'Pospago', color: PRODUCT_META.pospago.color },
+                  { id: 'prepago', label: 'Prepago', color: PRODUCT_META.prepago.color },
+                  { id: 'terminal', label: 'Terminal', color: PRODUCT_META.terminal.color },
+                ] as const
+              ).map((item) => {
+                const active = mainProduct === item.id;
                 return (
                   <button
-                    key={cat}
+                    key={item.id}
                     type="button"
-                    onClick={() => handleProductSelect(cat)}
-                    className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-medium transition-all flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    onClick={() => handleMainProductSelect(item.id)}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
                         : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                     }`}
                   >
                     <span
-                      className="w-2 h-2 rounded-sm shrink-0"
-                      style={{ backgroundColor: meta.color }}
+                      className="w-2.5 h-2.5 rounded-sm shrink-0"
+                      style={{ backgroundColor: item.color }}
                     />
-                    <span className="truncate">{meta.shortLabel}</span>
+                    <span>{item.label}</span>
                   </button>
                 );
               })}
             </div>
           </div>
+
+          {/* 1A. Submetas de Pospago */}
+          {mainProduct === 'pospago' && (
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Submeta Pospago
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {subtipoPospago === 'renovaciones'
+                    ? 'Meta aparte (no suma a Pospago general)'
+                    : 'Suma a la meta general de Pospago'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {(
+                  [
+                    'altas',
+                    'portabilidades',
+                    'migraciones',
+                    'adiciones',
+                    'renovaciones',
+                  ] as PospagoSubtype[]
+                ).map((sub) => {
+                  const active = subtipoPospago === sub;
+                  return (
+                    <button
+                      key={sub}
+                      type="button"
+                      onClick={() => handleSubtipoPospagoSelect(sub)}
+                      className={`min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? sub === 'renovaciones'
+                            ? 'border-orange-500 bg-white dark:bg-slate-900 text-orange-700 dark:text-orange-300 shadow-xs'
+                            : 'border-emerald-600 bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {POSPAGO_SUBTYPE_LABELS[sub]}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {POSPAGO_SUBTYPE_DESCRIPTIONS[subtipoPospago]}
+              </p>
+            </div>
+          )}
+
+          {/* 1B. Submetas de Prepago */}
+          {mainProduct === 'prepago' && (
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/50 space-y-2.5">
+              <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Submeta Prepago (Recargas)
+              </span>
+              <div className="grid grid-cols-2 gap-2.5">
+                {(['altas', 'portabilidades'] as PrepagoSubtype[]).map((sub) => {
+                  const active = subtipoPrepago === sub;
+                  return (
+                    <button
+                      key={sub}
+                      type="button"
+                      onClick={() => setSubtipoPrepago(sub)}
+                      className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'border-blue-600 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-xs'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {PREPAGO_SUBTYPE_LABELS[sub]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Core Sale Fields */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -274,7 +426,7 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
                 placeholder="Ej. Ana Laura Méndez"
                 value={cliente}
                 onChange={(e) => setCliente(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               {submitted && cliente.trim().length < 2 && (
                 <span className="mt-1 block text-xs text-rose-600 dark:text-rose-400">
@@ -291,15 +443,18 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
                 type="date"
                 required
                 value={fecha}
-                onChange={(e) => setFecha(e.target.value)}
-                className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 font-mono text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                onChange={(e) => {
+                  setFecha(e.target.value);
+                  if (!initialSale) setFechaActivacion(e.target.value);
+                }}
+                className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 font-mono text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </label>
 
             <label className="block">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  DN (10 dígitos)
+                  DN {mainProduct === 'terminal' ? '(10 dígitos, opcional)' : '(10 dígitos)'}
                 </span>
                 <span className="text-[11px] font-mono tabular-nums text-slate-400">
                   {cleanDigits(dn).length}/10
@@ -312,7 +467,7 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
                 placeholder="5512345678"
                 value={cleanDigits(dn)}
                 onChange={(e) => setDn(cleanDigits(e.target.value).slice(0, 10))}
-                className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               {submitted && !dnCheck.valid && (
                 <span className="mt-1 block text-xs text-rose-600 dark:text-rose-400">
@@ -324,7 +479,7 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
             <label className="block">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  ICCID (SIM 18–20 dígitos)
+                  ICCID (SIM 18–20 dígitos, opcional)
                 </span>
                 <span className="text-[11px] font-mono tabular-nums text-slate-400">
                   {cleanDigits(iccid).length}/20
@@ -334,10 +489,10 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
                 type="text"
                 inputMode="numeric"
                 maxLength={20}
-                placeholder="8952010012345678901"
+                placeholder="Opcional — puedes dejarlo vacío"
                 value={cleanDigits(iccid)}
                 onChange={(e) => setIccid(cleanDigits(e.target.value).slice(0, 20))}
-                className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
               {submitted && !iccidCheck.valid && (
                 <span className="mt-1 block text-xs text-rose-600 dark:text-rose-400">
@@ -347,67 +502,240 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
             </label>
           </div>
 
-          {/* Combo toggle for plan products -> add Terminal */}
-          {producto !== 'terminal' && producto !== 'prepago' && (
+          {/* Plan, Ciclo & Fecha Límite (for Pospago & Renovación) */}
+          {showPlanSection && (
+            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 space-y-4">
+              <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Plan Pospago, Ciclo y Fecha Límite de Pago
+              </span>
+
+              {/* Quick Plan Selector */}
+              <div className="flex flex-wrap gap-2">
+                {PLAN_CATALOG.map((p) => {
+                  const active = planNombre === p.nombre;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => handlePlanSelect(p.nombre, p.renta)}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'border-blue-600 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-xs'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <label className="block sm:col-span-2">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Nombre del Plan
+                  </span>
+                  <input
+                    type="text"
+                    value={planNombre}
+                    onChange={(e) => setPlanNombre(e.target.value)}
+                    placeholder="Ej. Pro 16, Pro 20, Pro 369, Pro Ilimitado 600, Anual"
+                    className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Renta / Monto ($)
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={rentaMensual}
+                    onChange={(e) => setRentaMensual(e.target.value)}
+                    placeholder="269"
+                    className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </label>
+              </div>
+
+              {/* Activation Date -> Auto Cycle & Due Day */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    <CalendarClock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <span>Ciclo y Día Límite de Pago</span>
+                  </div>
+                  <span className="text-xs font-mono tabular-nums text-blue-600 dark:text-blue-400 font-semibold">
+                    Ciclo {activeCiclo} · Día límite {String(activeDiaLimite).padStart(2, '0')}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Fecha de Activación
+                    </span>
+                    <input
+                      type="date"
+                      value={fechaActivacion}
+                      onChange={(e) => {
+                        setFechaActivacion(e.target.value);
+                        setManualCiclo('');
+                        setManualDiaLimite('');
+                      }}
+                      className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </label>
+
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      Ciclo Asignado (tabla)
+                    </span>
+                    <select
+                      value={activeCiclo}
+                      onChange={(e) => handleCycleRuleSelect(Number(e.target.value))}
+                      className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    >
+                      {BILLING_CYCLE_TABLE.map((row) => (
+                        <option key={row.ciclo} value={row.ciclo}>
+                          Ciclo {row.ciclo} (Act. {row.rangoLabel} · Lím. Día {String(row.diaLimitePago).padStart(2, '0')})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      WhatsApp alterno (opcional)
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={10}
+                      placeholder="Si difiere del DN"
+                      value={cleanDigits(whatsappContacto)}
+                      onChange={(e) =>
+                        setWhatsappContacto(cleanDigits(e.target.value).slice(0, 10))
+                      }
+                      className="mt-1 w-full min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 font-mono tabular-nums text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </label>
+                </div>
+                {submitted && !waCheck.valid && (
+                  <span className="block text-xs text-rose-600 dark:text-rose-400">
+                    {waCheck.message}
+                  </span>
+                )}
+              </div>
+
+              {/* Follow-up Status */}
+              <div>
+                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
+                  Estatus de Trámite
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      'en_validacion',
+                      'aprobado',
+                      'activado',
+                      'rechazado',
+                    ] as FollowUpStatus[]
+                  ).map((st) => {
+                    const active = seguimiento === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setSeguimiento(st)}
+                        className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'border-blue-600 bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-300 shadow-xs'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {FOLLOW_UP_LABELS[st]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Combo toggle: ALL sales can be accompanied by a terminal */}
+          {mainProduct !== 'terminal' && (
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
               <label className="flex items-center justify-between gap-4 py-1 cursor-pointer">
                 <div>
                   <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                    ¿Incluye Terminal / Equipo (IMEI)?
+                    ¿Va acompañada de una Terminal / Equipo?
                   </span>
                   <span className="block text-xs text-slate-500 dark:text-slate-400">
-                    Acredita simultáneamente en {PRODUCT_META[producto].shortLabel} y Terminales
+                    Todas las ventas (Pospago, Renovación o Prepago) pueden incluir equipo y sumar a Terminales
                   </span>
                 </div>
                 <input
                   type="checkbox"
                   checked={incluyeTerminalCombo}
                   onChange={(e) => setIncluyeTerminalCombo(e.target.checked)}
-                  className="w-5 h-5 rounded accent-sky-600 cursor-pointer"
+                  className="w-5 h-5 rounded accent-blue-600 cursor-pointer"
                 />
               </label>
             </div>
           )}
 
-          {/* Terminal Fields (IMEI, PayJoy Pre, PayJoy POS, Contado) */}
+          {/* Terminal Fields */}
           {showTerminalSection && (
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Datos del Terminal e IMEI
+                  Modalidad y Datos de la Terminal
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Obligatorio para seguimiento PayJoy / Contado
+                  Contado, PayJoy o Renovación
                 </span>
               </div>
 
               <div className="grid grid-cols-3 gap-2">
-                {(['payjoy_pre', 'payjoy_pos', 'contado'] as TerminalModality[]).map(
-                  (mod) => {
-                    const active = modalidadTerminal === mod;
-                    return (
-                      <button
-                        key={mod}
-                        type="button"
-                        onClick={() => setModalidadTerminal(mod)}
-                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                          active
-                            ? 'border-sky-600 bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-sm'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        {TERMINAL_MODALITY_LABELS[mod]}
-                      </button>
-                    );
-                  }
-                )}
+                {(['contado', 'payjoy', 'renovacion'] as const).map((mod) => {
+                  const active = modalidadTerminal === mod;
+                  return (
+                    <button
+                      key={mod}
+                      type="button"
+                      onClick={() => setModalidadTerminal(mod)}
+                      className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'border-violet-600 bg-white dark:bg-slate-900 text-violet-700 dark:text-violet-300 shadow-xs'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {TERMINAL_MODALITY_LABELS[mod]}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <label className="block">
+                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Modelo de Equipo (opcional)
+                  </span>
+                  <input
+                    type="text"
+                    placeholder="Ej. Samsung Galaxy A55"
+                    value={modeloEquipo}
+                    onChange={(e) => setModeloEquipo(e.target.value)}
+                    className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </label>
+
+                <label className="block">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      IMEI (15 dígitos)
+                      IMEI (15 dígitos, opcional)
                     </span>
                     <span className="text-[11px] font-mono tabular-nums text-slate-400">
                       {cleanDigits(imei).length}/15
@@ -420,7 +748,7 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
                     placeholder="356938035643809"
                     value={cleanDigits(imei)}
                     onChange={(e) => setImei(cleanDigits(e.target.value).slice(0, 15))}
-                    className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                   {cleanDigits(imei).length === 15 && (
                     <span
@@ -441,137 +769,6 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
                     </span>
                   )}
                 </label>
-
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Modelo de Equipo (opcional)
-                  </span>
-                  <input
-                    type="text"
-                    placeholder="Ej. Samsung Galaxy A55"
-                    value={modeloEquipo}
-                    onChange={(e) => setModeloEquipo(e.target.value)}
-                    className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                  />
-                </label>
-              </div>
-
-              {/* Cross-logic inside Terminal */}
-              {producto === 'terminal' && modalidadTerminal === 'payjoy_pre' && (
-                <label className="flex items-center justify-between gap-4 pt-2 border-t border-slate-200/70 dark:border-slate-700/70 cursor-pointer">
-                  <div>
-                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                      ¿Incluye activación de Chip Prepago?
-                    </span>
-                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                      Suma +1 a la meta de Prepago además de PayJoy Pre
-                    </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={incluyeChipPrepago}
-                    onChange={(e) => setIncluyeChipPrepago(e.target.checked)}
-                    className="w-5 h-5 rounded accent-sky-600 cursor-pointer"
-                  />
-                </label>
-              )}
-
-              {producto === 'terminal' && modalidadTerminal === 'payjoy_pos' && (
-                <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
-                  <label className="block">
-                    <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Vincular PayJoy POS a meta de plan
-                    </span>
-                    <select
-                      value={comboPlanProducto}
-                      onChange={(e) =>
-                        setComboPlanProducto(e.target.value as ComboPlanTarget)
-                      }
-                      className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                    >
-                      <option value="ninguno">Solo Terminal PayJoy POS</option>
-                      <option value="pospago">Terminal PayJoy POS + Pospago</option>
-                      <option value="migracion">Terminal PayJoy POS + Migración</option>
-                      <option value="renovacion">Terminal PayJoy POS + Renovación</option>
-                    </select>
-                  </label>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Plan & Follow-up Section */}
-          {showPlanSection && (
-            <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 space-y-4">
-              <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Plan Tarifario y Seguimiento de Activación
-              </span>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <label className="block sm:col-span-2">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Plan Contratado
-                  </span>
-                  <input
-                    list="telco-plan-catalog"
-                    type="text"
-                    value={planNombre}
-                    onChange={(e) => handlePlanPresetChange(e.target.value)}
-                    placeholder="Selecciona o escribe el plan"
-                    className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                  />
-                  <datalist id="telco-plan-catalog">
-                    {PLAN_CATALOG.map((p) => (
-                      <option key={p.nombre} value={p.nombre} />
-                    ))}
-                  </datalist>
-                </label>
-
-                <label className="block">
-                  <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Renta Mensual ($)
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    value={rentaMensual}
-                    onChange={(e) => setRentaMensual(e.target.value)}
-                    placeholder="399"
-                    className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 font-mono tabular-nums text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
-                  />
-                </label>
-              </div>
-
-              <div>
-                <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
-                  Estatus de Seguimiento
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(
-                    [
-                      'en_validacion',
-                      'aprobado',
-                      'activado',
-                      'rechazado',
-                    ] as FollowUpStatus[]
-                  ).map((st) => {
-                    const active = seguimiento === st;
-                    return (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => setSeguimiento(st)}
-                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                          active
-                            ? 'border-sky-600 bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-300 shadow-sm'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        {FOLLOW_UP_LABELS[st]}
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
             </div>
           )}
@@ -583,16 +780,16 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
             </span>
             <input
               type="text"
-              placeholder="Ej. Folio de portabilidad, referencia de tienda o comentarios"
+              placeholder="Ej. Folio de portabilidad, referencia o comentarios"
               value={notas}
               onChange={(e) => setNotas(e.target.value)}
-              className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+              className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </label>
 
-          {/* Live Cross-Product Impact Preview */}
+          {/* Live Impact Preview */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 px-4 py-3 flex items-start gap-3">
-            <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+            <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
             <div className="text-xs text-slate-600 dark:text-slate-300">
               <span className="font-medium text-slate-900 dark:text-white">
                 Impacto en metas:{' '}
@@ -604,7 +801,7 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
                 draftSale.seguimiento === 'aprobado'
                   ? 'Cuenta de inmediato en Alcance Efectivo'
                   : draftSale.seguimiento === 'en_validacion'
-                    ? 'Queda en Seguimiento (En Validación) hasta activarse'
+                    ? 'Queda en Cola de Validación hasta activarse'
                     : 'Marcado como Rechazado (no suma a meta)'}
               </span>
             </div>
@@ -620,7 +817,7 @@ export const SaleFormModal: React.FC<SaleFormModalProps> = ({
             </button>
             <button
               type="submit"
-              className="min-h-[44px] px-5 py-2 rounded-xl bg-sky-600 text-white text-sm font-medium hover:bg-sky-700 transition-colors inline-flex items-center gap-2 cursor-pointer"
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors inline-flex items-center gap-2 cursor-pointer"
             >
               <Check className="w-4 h-4" />
               {initialSale ? 'Actualizar Venta' : 'Guardar Venta'}

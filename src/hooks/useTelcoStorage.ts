@@ -4,13 +4,20 @@ import {
   MonthlyGoals,
   ProductCategory,
   SaleRecord,
+  WhatsAppReminderConfig,
 } from '../types/sales';
-import { createDefaultGoals, shiftMonthKey } from '../utils/salesLogic';
+import {
+  createDefaultGoals,
+  getDefaultWhatsAppConfig,
+  normalizeGoals,
+  shiftMonthKey,
+} from '../utils/salesLogic';
 
 const STORAGE_SALES_KEY = 'telcometa_sales_v1';
 const STORAGE_GOALS_KEY = 'telcometa_goals_v1';
 const STORAGE_SHEET_KEY = 'telcometa_sheet_link_v1';
 const STORAGE_PROFILE_KEY = 'telcometa_profile_v1';
+const STORAGE_WHATSAPP_KEY = 'telcometa_whatsapp_templates_v1';
 
 export const DEFAULT_ADVISOR_PROFILE: AdvisorProfile = {
   nombre: 'Eduardo Luis Cruz Ortiz',
@@ -41,7 +48,13 @@ export function useTelcoStorage() {
   const [goalsByMonth, setGoalsByMonth] = useState<Record<string, MonthlyGoals>>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_GOALS_KEY);
-      return raw ? (JSON.parse(raw) as Record<string, MonthlyGoals>) : {};
+      if (!raw) return {};
+      const parsed = JSON.parse(raw) as Record<string, MonthlyGoals>;
+      const normalized: Record<string, MonthlyGoals> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        normalized[k] = normalizeGoals({ ...v, mes: v.mes || k });
+      }
+      return normalized;
     } catch {
       return {};
     }
@@ -62,6 +75,29 @@ export function useTelcoStorage() {
       return raw ? (JSON.parse(raw) as AdvisorProfile) : DEFAULT_ADVISOR_PROFILE;
     } catch {
       return DEFAULT_ADVISOR_PROFILE;
+    }
+  });
+
+  const [whatsAppConfig, setWhatsAppConfig] = useState<WhatsAppReminderConfig>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_WHATSAPP_KEY);
+      if (!raw) return getDefaultWhatsAppConfig();
+      const parsed = JSON.parse(raw) as Partial<WhatsAppReminderConfig>;
+      const def = getDefaultWhatsAppConfig();
+      return {
+        diasAntes: parsed.diasAntes ?? def.diasAntes,
+        diasDespuesUrgente: parsed.diasDespuesUrgente ?? def.diasDespuesUrgente,
+        templates: {
+          antes: parsed.templates?.antes || def.templates.antes,
+          en_fecha: parsed.templates?.en_fecha || def.templates.en_fecha,
+          saldo_pendiente:
+            parsed.templates?.saldo_pendiente || def.templates.saldo_pendiente,
+          post_vencimiento:
+            parsed.templates?.post_vencimiento || def.templates.post_vencimiento,
+        },
+      };
+    } catch {
+      return getDefaultWhatsAppConfig();
     }
   });
 
@@ -101,6 +137,14 @@ export function useTelcoStorage() {
     }
   }, [advisorProfile]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_WHATSAPP_KEY, JSON.stringify(whatsAppConfig));
+    } catch (err) {
+      console.error('Error saving WhatsApp config locally:', err);
+    }
+  }, [whatsAppConfig]);
+
   const getGoalsForMonth = useCallback(
     (monthKey: string): MonthlyGoals => {
       return goalsByMonth[monthKey] || createDefaultGoals(monthKey);
@@ -118,7 +162,7 @@ export function useTelcoStorage() {
   const saveGoalsForMonth = useCallback((goals: MonthlyGoals) => {
     setGoalsByMonth((prev) => ({
       ...prev,
-      [goals.mes]: goals,
+      [goals.mes]: normalizeGoals(goals),
     }));
   }, []);
 
@@ -192,5 +236,7 @@ export function useTelcoStorage() {
     setLinkedSheet,
     advisorProfile,
     setAdvisorProfile,
+    whatsAppConfig,
+    setWhatsAppConfig,
   };
 }

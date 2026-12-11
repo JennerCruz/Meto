@@ -11,6 +11,8 @@ import {
   FOLLOW_UP_LABELS,
   formatDN,
   formatMonthLabel,
+  getCreditedCategories,
+  getSaleLabel,
   PRODUCT_META,
   TERMINAL_MODALITY_LABELS,
 } from '../utils/salesLogic';
@@ -42,13 +44,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const recentSales = useMemo(() => {
     if (!category) return [];
     return monthSales
-      .filter((s) => {
-        if (s.producto === category) return true;
-        if (category === 'terminal' && s.incluyeTerminalCombo) return true;
-        if (category === 'prepago' && s.incluyeChipPrepago) return true;
-        if (s.comboPlanProducto === category) return true;
-        return false;
-      })
+      .filter((s) => getCreditedCategories(s).includes(category))
       .sort((a, b) => b.fecha.localeCompare(a.fecha))
       .slice(0, 5);
   }, [monthSales, category]);
@@ -112,9 +108,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
             {/* Body */}
             <div className="p-6 overflow-y-auto space-y-5">
-              {/* 4 Core Logic Tiles: Meta del Mes, Avance, Alcance, Restantes */}
+              {/* 4 Core Logic Tiles */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {/* 1. Meta del mes (Editable inline) */}
                 <div className="rounded-2xl bg-[#F4F7FB] dark:bg-slate-800/60 p-3.5 flex flex-col justify-between">
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Meta del mes
@@ -150,7 +145,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </div>
                 </div>
 
-                {/* 2. Avance */}
                 <div className="rounded-2xl bg-[#F4F7FB] dark:bg-slate-800/60 p-3.5 flex flex-col justify-between">
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Avance
@@ -163,7 +157,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </span>
                 </div>
 
-                {/* 3. Alcance */}
                 <div className="rounded-2xl bg-[#F4F7FB] dark:bg-slate-800/60 p-3.5 flex flex-col justify-between">
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Alcance
@@ -179,7 +172,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </span>
                 </div>
 
-                {/* 4. Restantes */}
                 <div className="rounded-2xl bg-[#F4F7FB] dark:bg-slate-800/60 p-3.5 flex flex-col justify-between">
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Restantes
@@ -194,6 +186,43 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         : '100% cubierta'
                       : `${catStats.dailyPaceNeeded}/día nec.`}
                   </span>
+                </div>
+              </div>
+
+              {/* Submetas Breakdown */}
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Desglose de Submetas
+                </span>
+                <div className="space-y-2">
+                  {catStats.subGoals.map((sub) => {
+                    const barPct = Math.min(100, sub.percent);
+                    return (
+                      <div
+                        key={sub.key}
+                        className="rounded-xl border border-slate-100 dark:border-slate-800 px-3.5 py-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-slate-800 dark:text-slate-200">
+                            {sub.label}
+                          </span>
+                          <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                            {sub.effective}/{sub.goal}{' '}
+                            <span className="text-slate-400 font-normal">({sub.percent}%)</span>
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${barPct}%`,
+                              backgroundColor: PRODUCT_META[category].color,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -272,7 +301,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             {s.cliente}
                           </div>
                           <div className="text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate">
-                            {s.fecha} · DN {formatDN(s.dn)}
+                            {s.fecha} · {getSaleLabel(s)}
+                            {s.dn ? ` · DN ${formatDN(s.dn)}` : ''}
                             {s.modalidadTerminal
                               ? ` · ${TERMINAL_MODALITY_LABELS[s.modalidadTerminal]}`
                               : ''}

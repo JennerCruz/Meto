@@ -54,22 +54,22 @@ export const ChartsSection: React.FC<ChartsSectionProps> = ({
     if (donutView === 'payjoy') {
       return [
         {
-          key: 'payjoy_pre',
-          label: 'PayJoy Pre',
-          value: summary.terminals.payjoyPre,
-          color: '#8B5CF6',
-        },
-        {
-          key: 'payjoy_pos',
-          label: 'PayJoy POS',
-          value: summary.terminals.payjoyPos,
-          color: '#2563EB',
-        },
-        {
           key: 'contado',
           label: 'Contado',
           value: summary.terminals.contado,
           color: '#10B981',
+        },
+        {
+          key: 'payjoy',
+          label: 'PayJoy',
+          value: summary.terminals.payjoy,
+          color: '#2563EB',
+        },
+        {
+          key: 'renovacion',
+          label: 'Renovaciones',
+          value: summary.terminals.renovacion,
+          color: '#F97316',
         },
       ];
     }

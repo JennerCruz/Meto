@@ -1,8 +1,17 @@
-import { MonthlyGoals, MonthlySummary, ProductCategory, SaleRecord } from '../types/sales';
+import {
+  LegacyProductCategory,
+  MonthlyGoals,
+  MonthlySummary,
+  PospagoSubtype,
+  PrepagoSubtype,
+  SaleRecord,
+} from '../types/sales';
 import {
   FOLLOW_UP_LABELS,
   formatMonthLabel,
   getCreditedCategories,
+  getSaleLabel,
+  isPospagoLine,
   PRODUCT_META,
   TERMINAL_MODALITY_LABELS,
 } from '../utils/salesLogic';
@@ -22,8 +31,8 @@ const CSV_HEADERS = [
   'Modalidad Terminal',
   'IMEI',
   'Modelo Equipo',
-  'Incluye Chip Prepago',
-  'Plan Vinculado PayJoy POS',
+  'Ciclo',
+  'Dia Limite Pago',
   'Categorias Acreditadas',
   'Notas',
 ];
@@ -45,10 +54,10 @@ export function saleToRow(sale: SaleRecord): (string | number)[] {
     sale.id,
     sale.fecha,
     sale.mes,
-    PRODUCT_META[sale.producto].shortLabel,
+    getSaleLabel(sale),
     sale.cliente,
     sale.dn,
-    sale.iccid,
+    sale.iccid || '',
     sale.planNombre || '',
     sale.rentaMensual || '',
     FOLLOW_UP_LABELS[sale.seguimiento],
@@ -56,10 +65,8 @@ export function saleToRow(sale: SaleRecord): (string | number)[] {
     sale.modalidadTerminal ? TERMINAL_MODALITY_LABELS[sale.modalidadTerminal] : '',
     sale.imei || '',
     sale.modeloEquipo || '',
-    sale.incluyeChipPrepago ? 'Sí' : 'No',
-    sale.comboPlanProducto && sale.comboPlanProducto !== 'ninguno'
-      ? PRODUCT_META[sale.comboPlanProducto].shortLabel
-      : '',
+    sale.ciclo ? `Ciclo ${sale.ciclo}` : '',
+    sale.diaLimitePago ? `Día ${sale.diaLimitePago}` : '',
     credited,
     sale.notas || '',
   ];
@@ -70,7 +77,6 @@ export function exportSalesToCSV(sales: SaleRecord[], monthKey: string): void {
   const csvBody = rows
     .map((row) => row.map((cell) => escapeCSVField(cell)).join(','))
     .join('\r\n');
-  // UTF-8 BOM for seamless Google Sheets and Excel accent rendering
   const blob = new Blob(['\uFEFF' + csvBody], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -119,15 +125,37 @@ function splitDelimitedLine(line: string, delimiter: string): string[] {
   return result;
 }
 
-function mapProductoFromText(raw: string): ProductCategory {
+function mapProductAndSubtype(raw: string): {
+  producto: LegacyProductCategory;
+  subtipoPospago?: PospagoSubtype;
+  subtipoPrepago?: PrepagoSubtype;
+} {
   const v = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  if (v.includes('soho')) return 'soho';
-  if (v.includes('prepago')) return 'prepago';
-  if (v.includes('pospago') || v.includes('postpago')) return 'pospago';
-  if (v.includes('migracion')) return 'migracion';
-  if (v.includes('terminal') || v.includes('equipo')) return 'terminal';
-  if (v.includes('renovacion')) return 'renovacion';
-  return 'prepago';
+  if (v.includes('prepago')) {
+    return {
+      producto: 'prepago',
+      subtipoPrepago: v.includes('port') ? 'portabilidades' : 'altas',
+    };
+  }
+  if (v.includes('renovacion')) {
+    return { producto: 'renovacion', subtipoPospago: 'renovaciones' };
+  }
+  if (v.includes('terminal') || v.includes('equipo')) {
+    return { producto: 'terminal' };
+  }
+  if (v.includes('migracion')) {
+    return { producto: 'pospago', subtipoPospago: 'migraciones' };
+  }
+  if (v.includes('adicion')) {
+    return { producto: 'pospago', subtipoPospago: 'adiciones' };
+  }
+  if (v.includes('port')) {
+    return { producto: 'pospago', subtipoPospago: 'portabilidades' };
+  }
+  if (v.includes('pospago') || v.includes('postpago') || v.includes('alta') || v.includes('soho')) {
+    return { producto: 'pospago', subtipoPospago: 'altas' };
+  }
+  return { producto: 'prepago', subtipoPrepago: 'altas' };
 }
 
 function mapSeguimientoFromText(raw: string): SaleRecord['seguimiento'] {
@@ -139,10 +167,10 @@ function mapSeguimientoFromText(raw: string): SaleRecord['seguimiento'] {
 }
 
 function mapModalityFromText(raw: string): SaleRecord['modalidadTerminal'] | undefined {
-  const v = raw.toLowerCase();
+  const v = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   if (!v) return undefined;
-  if (v.includes('pre')) return 'payjoy_pre';
-  if (v.includes('pos')) return 'payjoy_pos';
+  if (v.includes('payjoy')) return 'payjoy';
+  if (v.includes('renov')) return 'renovacion';
   if (v.includes('contado')) return 'contado';
   return undefined;
 }
@@ -166,7 +194,7 @@ export function parseSheetTextToSales(rawText: string, fallbackMonth: string): S
   const parsedRows = lines.map((l) => splitDelimitedLine(l, delimiter));
   const maybeHeader = parsedRows[0].join(' ').toLowerCase();
   const startIndex =
-    maybeHeader.includes('fecha') || maybeHeader.includes('producto') || maybeHeader.includes('iccid')
+    maybeHeader.includes('fecha') || maybeHeader.includes('producto') || maybeHeader.includes('cliente')
       ? 1
       : 0;
 
@@ -177,12 +205,11 @@ export function parseSheetTextToSales(rawText: string, fallbackMonth: string): S
     const cols = parsedRows[i];
     if (cols.length < 4) continue;
 
-    // Support both full 18-col export format and compact 5-col format (Fecha, Producto, Cliente, DN, ICCID)
     const isFullFormat = cols.length >= 10;
     if (isFullFormat) {
       const fecha = /^\d{4}-\d{2}-\d{2}$/.test(cols[1]) ? cols[1] : `${fallbackMonth}-01`;
       const mes = /^\d{4}-\d{2}$/.test(cols[2]) ? cols[2] : fecha.slice(0, 7);
-      const producto = mapProductoFromText(cols[3] || '');
+      const mapped = mapProductAndSubtype(cols[3] || '');
       const cliente = cols[4] || 'Cliente Importado';
       const dn = (cols[5] || '').replace(/\D/g, '').slice(0, 10);
       const iccid = (cols[6] || '').replace(/\D/g, '').slice(0, 20);
@@ -193,21 +220,18 @@ export function parseSheetTextToSales(rawText: string, fallbackMonth: string): S
       const modalidadTerminal = mapModalityFromText(cols[11] || '');
       const imei = (cols[12] || '').replace(/\D/g, '').slice(0, 15) || undefined;
       const modeloEquipo = cols[13] || undefined;
-      const incluyeChipPrepago = (cols[14] || '').toLowerCase().startsWith('s');
-      const comboRaw = cols[15] || '';
-      const comboPlanProducto = comboRaw
-        ? (mapProductoFromText(comboRaw) as SaleRecord['comboPlanProducto'])
-        : 'ninguno';
+      const cicloMatch = (cols[14] || '').match(/\d+/);
+      const diaMatch = (cols[15] || '').match(/\d+/);
       const notas = cols[17] || undefined;
 
       imported.push({
         id: cols[0] && cols[0].length > 3 ? cols[0] : `imp-${Date.now()}-${i}`,
         fecha,
         mes,
-        producto,
+        ...mapped,
         cliente,
         dn,
-        iccid,
+        iccid: iccid || undefined,
         planNombre,
         rentaMensual,
         seguimiento,
@@ -215,22 +239,23 @@ export function parseSheetTextToSales(rawText: string, fallbackMonth: string): S
         modalidadTerminal,
         imei,
         modeloEquipo,
-        incluyeChipPrepago,
-        comboPlanProducto,
+        ciclo: cicloMatch ? Number(cicloMatch[0]) : undefined,
+        diaLimitePago: diaMatch ? Number(diaMatch[0]) : undefined,
         notas,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
     } else {
       const fecha = /^\d{4}-\d{2}-\d{2}$/.test(cols[0]) ? cols[0] : `${fallbackMonth}-01`;
+      const mapped = mapProductAndSubtype(cols[1] || '');
       imported.push({
         id: `imp-${Date.now()}-${i}`,
         fecha,
         mes: fecha.slice(0, 7),
-        producto: mapProductoFromText(cols[1] || ''),
+        ...mapped,
         cliente: cols[2] || 'Cliente Importado',
         dn: (cols[3] || '').replace(/\D/g, '').slice(0, 10),
-        iccid: (cols[4] || '').replace(/\D/g, '').slice(0, 20),
+        iccid: (cols[4] || '').replace(/\D/g, '').slice(0, 20) || undefined,
         seguimiento: 'activado',
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -281,9 +306,20 @@ function buildSummaryRows(summary: MonthlySummary, goals: MonthlyGoals): (string
           : 'Rezagada',
   ]);
 
+  const subRows: (string | number)[][] = [];
+  for (const cat of summary.categories) {
+    for (const sub of cat.subGoals) {
+      subRows.push([`${cat.shortLabel} — ${sub.label}`, sub.goal, sub.effective, sub.remaining, `${sub.percent}%`]);
+    }
+  }
+
   return [
     [`TelcoMeta — Resumen Mensual: ${formatMonthLabel(summary.mes)}`],
-    [`Días transcurridos: ${summary.daysElapsed} de ${summary.totalDays}`, `Días restantes: ${summary.daysRemaining}`, `Renta mensual efectiva: $${summary.totalMonthlyRent}`],
+    [
+      `Días transcurridos: ${summary.daysElapsed} de ${summary.totalDays}`,
+      `Días restantes: ${summary.daysRemaining}`,
+      `Renta mensual efectiva: $${summary.totalMonthlyRent}`,
+    ],
     [],
     header,
     ...rows,
@@ -300,10 +336,13 @@ function buildSummaryRows(summary: MonthlySummary, goals: MonthlyGoals): (string
       '',
     ],
     [],
-    ['Desglose Terminales (PayJoy & Contado)', 'Meta', 'Efectivo'],
-    ['PayJoy Pre', goals.payjoyPre, summary.terminals.payjoyPre],
-    ['PayJoy POS', goals.payjoyPos, summary.terminals.payjoyPos],
-    ['Contado / Tarjeta', '-', summary.terminals.contado],
+    ['Desglose por Submeta', 'Meta', 'Efectivo', 'Restantes', '% Alcance'],
+    ...subRows,
+    [],
+    ['Desglose Terminales', 'Meta', 'Efectivo'],
+    ['Contado', goals.terminalContado, summary.terminals.contado],
+    ['PayJoy', goals.terminalPayjoy, summary.terminals.payjoy],
+    ['Renovaciones (Equipo)', goals.terminalRenovacion, summary.terminals.renovacion],
   ];
 }
 
@@ -328,7 +367,7 @@ export async function createGoogleSpreadsheet(
       sheets: [
         { properties: { title: 'Resumen y Metas', gridProperties: { frozenRowCount: 4 } } },
         { properties: { title: 'Registro Diario', gridProperties: { frozenRowCount: 1 } } },
-        { properties: { title: 'Seguimiento Pospago y PayJoy', gridProperties: { frozenRowCount: 1 } } },
+        { properties: { title: 'Seguimiento Pospago y Cobranza', gridProperties: { frozenRowCount: 1 } } },
       ],
     }),
   });
@@ -353,7 +392,6 @@ export async function writeSpreadsheetData(
   goals: MonthlyGoals,
   summary: MonthlySummary
 ): Promise<void> {
-  // Fetch spreadsheet metadata first (never hardcode tab presence)
   const metaRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties.title`,
     {
@@ -369,7 +407,7 @@ export async function writeSpreadsheetData(
     (s: { properties: { title: string } }) => s.properties.title
   );
 
-  const requiredTabs = ['Resumen y Metas', 'Registro Diario', 'Seguimiento Pospago y PayJoy'];
+  const requiredTabs = ['Resumen y Metas', 'Registro Diario', 'Seguimiento Pospago y Cobranza'];
   const missingTabs = requiredTabs.filter((t) => !existingTitles.includes(t));
 
   if (missingTabs.length > 0) {
@@ -393,7 +431,6 @@ export async function writeSpreadsheetData(
     }
   }
 
-  // Clear old values on the 3 tabs before writing
   await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchClear`,
     {
@@ -406,7 +443,7 @@ export async function writeSpreadsheetData(
         ranges: [
           "'Resumen y Metas'!A1:Z100",
           "'Registro Diario'!A1:Z2000",
-          "'Seguimiento Pospago y PayJoy'!A1:Z2000",
+          "'Seguimiento Pospago y Cobranza'!A1:Z2000",
         ],
       }),
     }
@@ -415,22 +452,31 @@ export async function writeSpreadsheetData(
   const summaryRows = buildSummaryRows(summary, goals);
   const dailyRows = [CSV_HEADERS, ...sales.map(saleToRow)];
   const followUpSales = sales.filter(
-    (s) =>
-      s.producto === 'pospago' ||
-      s.producto === 'soho' ||
-      s.producto === 'migracion' ||
-      s.producto === 'renovacion' ||
-      s.modalidadTerminal === 'payjoy_pos' ||
-      s.modalidadTerminal === 'payjoy_pre'
+    (s) => isPospagoLine(s) || s.incluyeTerminalCombo || s.producto === 'terminal'
   );
   const followUpRows = [
-    ['Fecha', 'Cliente', 'Producto', 'Plan', 'Renta', 'Modalidad Terminal', 'IMEI', 'DN', 'Estatus Seguimiento', 'Notas'],
+    [
+      'Fecha',
+      'Cliente',
+      'Producto / Submeta',
+      'Plan',
+      'Renta',
+      'Ciclo',
+      'Día Límite Pago',
+      'Modalidad Terminal',
+      'IMEI',
+      'DN',
+      'Estatus Seguimiento',
+      'Notas',
+    ],
     ...followUpSales.map((s) => [
       s.fecha,
       s.cliente,
-      PRODUCT_META[s.producto].shortLabel,
+      getSaleLabel(s),
       s.planNombre || '-',
       s.rentaMensual || '-',
+      s.ciclo ? `Ciclo ${s.ciclo}` : '-',
+      s.diaLimitePago ? `Día ${s.diaLimitePago}` : '-',
       s.modalidadTerminal ? TERMINAL_MODALITY_LABELS[s.modalidadTerminal] : '-',
       s.imei || '-',
       s.dn,
@@ -452,7 +498,7 @@ export async function writeSpreadsheetData(
         data: [
           { range: "'Resumen y Metas'!A1", values: summaryRows },
           { range: "'Registro Diario'!A1", values: dailyRows },
-          { range: "'Seguimiento Pospago y PayJoy'!A1", values: followUpRows },
+          { range: "'Seguimiento Pospago y Cobranza'!A1", values: followUpRows },
         ],
       }),
     }
